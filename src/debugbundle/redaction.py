@@ -23,6 +23,7 @@ MANDATORY_FIELDS = DEFAULT_REDACT_FIELDS | {
     "access_token",
     "refresh_token",
     "private_key",
+    "reference_key",
     "bearer",
     "session_id",
     "passwd",
@@ -40,7 +41,7 @@ MAX_CUSTOM_FIELD_LENGTH = 64
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 _HEADER = re.compile(r"\b(Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n]*", re.I)
 _BEARER = re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]{6,}", re.I)
-_TOKEN = re.compile(r"\bdbundle_(?:proj|mem|probe|agent|invite|org_invite|org_transfer)_[A-Za-z0-9_-]+\b")
+_TOKEN = re.compile(r"\bdbundle_(?:proj|mem|sec|probe|agent|invite|org_invite|org_transfer)_[A-Za-z0-9_-]+\b")
 _PEM = re.compile(
     r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
     re.I,
@@ -48,7 +49,15 @@ _PEM = re.compile(
 _PEM_START = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.I)
 _CARD = re.compile(r"(?<![A-Za-z0-9_-])(?:\d[ -]?){12,18}\d(?![A-Za-z0-9_-])")
 _URL = re.compile(r"\bhttps?://[^\s<>\"']+", re.I)
-_LABELS = MANDATORY_FIELDS | {"client_secret", "x_api_key", "accessToken", "refreshToken", "privateKey", "clientSecret"}
+_LABELS = MANDATORY_FIELDS | {
+    "client_secret",
+    "x_api_key",
+    "accessToken",
+    "refreshToken",
+    "privateKey",
+    "referenceKey",
+    "clientSecret",
+}
 _ASSIGNMENT = re.compile(
     r"\b(" + "|".join(re.escape(key) for key in sorted(_LABELS, key=len, reverse=True)) +
     r")\b([\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s&,;]+)", re.I,

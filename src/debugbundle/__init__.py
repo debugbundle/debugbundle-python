@@ -11,6 +11,7 @@ from .before_send import BeforeSendHook
 from .config import RemoteProbeDirective
 from .core import ConfigFetchResponse, DebugBundleSdk
 from .relay import BrowserRelayAcceptedBatch, BrowserRelayHandler, BrowserRelayResponse
+from .security_events import Security as security
 
 _sdk = DebugBundleSdk()
 
@@ -178,6 +179,7 @@ __all__ = [
     "end_request",
     "flush",
     "init",
+    "security",
     "instrument_fastapi",
     "instrument_flask",
     "probe",

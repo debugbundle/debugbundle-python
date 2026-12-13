@@ -105,6 +105,9 @@ def test_exact_key_bounds_literal_matching_and_ascii_folding() -> None:
 def test_protocol_identity_values_are_checked_without_masking_identity_names() -> None:
     assert has_safe_event_identity({"correlation": {"session_id": "session-123"}})
     assert not has_safe_event_identity({"correlation": {"trace_id": "dbundle_proj_SYNTHETIC_SECRET"}})
+    assert not has_safe_event_identity({"correlation": {"trace_id": "dbundle_sec_SYNTHETIC_SECRET"}})
+    assert not has_safe_event_identity({"sdk_version": "referenceKey=" + "2" * 64})
+    assert not has_safe_event_identity({"sdk_version": "reference_key=" + "2" * 64})
     assert not has_safe_event_identity({"sdk_version": "password=SYNTHETIC_SECRET"})
     assert not has_safe_event_identity({"sdk_version": "tag=SYNTHETIC_SECRET"}, [], ["tag"])
     assert has_safe_event_identity({"sdk_version": "tag_name=script"}, [], ["tag"])
