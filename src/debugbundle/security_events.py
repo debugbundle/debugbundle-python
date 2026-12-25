@@ -82,6 +82,6 @@ class Security:
                     "key_version": self._version,
                     "digest": hmac.new(self._key, value.encode(), hashlib.sha256).hexdigest(),
                 }
-            return json.dumps({"events": [event]})
+            return json.dumps({"events": [event]}, allow_nan=False)
         except Exception:
             return None

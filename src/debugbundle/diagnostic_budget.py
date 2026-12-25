@@ -31,7 +31,9 @@ class Pending:
 
 
 def _key(payload: dict[str, Any]) -> str:
-    return json.dumps([payload["failure_ref"], payload["scope"]], sort_keys=True, separators=(",", ":"))
+    return json.dumps(
+        [payload["failure_ref"], payload["scope"]], sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
 
 
 def _cost(key: str, value: Window) -> int:
@@ -49,6 +51,7 @@ def _cost(key: str, value: Window) -> int:
                 value.pending,
             ],
             separators=(",", ":"),
+            allow_nan=False,
         ).encode("utf-8")
     )
 

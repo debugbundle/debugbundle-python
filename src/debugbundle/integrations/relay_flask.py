@@ -61,7 +61,7 @@ def create_flask_relay_handler(
 
             import json
 
-            body = json.dumps(response.body) if response.body is not None else ""
+            body = json.dumps(response.body, allow_nan=False) if response.body is not None else ""
             return Response(
                 body,
                 status=response.status,

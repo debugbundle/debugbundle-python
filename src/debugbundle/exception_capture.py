@@ -68,7 +68,10 @@ def capture_exception(
             selected_context = candidate.get("context")
             if type(selected_context) is dict and "evidence_reference" in selected_context:
                 additions["evidence_reference"] = selected_context["evidence_reference"]
-            overhead = len(json.dumps(additions, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 32
+            overhead = (
+                len(json.dumps(additions, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+                + 32
+            )
             graph = snapshot_exception(error, fatal=fatal, budget_bytes=(4096 if fatal else 32768) - overhead)
             if graph is not None:
                 payload["exception_evidence"] = graph

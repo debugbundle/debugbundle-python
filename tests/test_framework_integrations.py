@@ -206,6 +206,99 @@ def test_fastapi_integration_captures_requests_logs_and_errors() -> None:
     assert _last_event_of_type(transport, "backend_exception")["correlation"]["trace_id"] == "trace-fastapi-error"
 
 
+def test_fastapi_middleware_streaming_exception_does_not_double_capture() -> None:
+    import asyncio
+
+    from debugbundle.integrations.fastapi import DebugBundleFastAPIMiddleware
+
+    transport = FakeTransport()
+    sdk = DebugBundleSdk(transport=transport)
+    sdk.init(project_token="dbundle_proj_test", service="checkout-api", environment="production")
+
+    async def streaming_boom_app(scope: dict[str, object], receive: object, send: object) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})  # type: ignore[operator]
+        await send({"type": "http.response.body", "body": b"partial", "more_body": True})  # type: ignore[operator]
+        raise RuntimeError("stream interrupted mid-body")
+
+    middleware = DebugBundleFastAPIMiddleware(streaming_boom_app, sdk=sdk)
+    sent_messages: list[dict[str, object]] = []
+
+    async def fake_receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def fake_send(message: dict[str, object]) -> None:
+        sent_messages.append(message)
+
+    scope: dict[str, object] = {
+        "type": "http",
+        "method": "GET",
+        "path": "/stream",
+        "query_string": b"page=1",
+        "headers": [(b"x-debugbundle-trace-id", b"trace-stream-err")],
+    }
+    try:
+        with pytest.raises(RuntimeError, match="stream interrupted mid-body"):
+            asyncio.run(middleware(scope, fake_receive, fake_send))
+        sdk.flush()
+    finally:
+        sdk.dispose()
+
+    events = [event for call in transport.calls for event in call["events"]]
+    request_events = [event for event in events if event["event_type"] == "request_event"]
+    exception_events = [event for event in events if event["event_type"] == "backend_exception"]
+    assert len(request_events) == 1
+    assert request_events[0]["payload"]["response_status"] == 500
+    assert request_events[0]["payload"]["path"] == "/stream"
+    assert len(exception_events) == 1
+    assert exception_events[0]["payload"]["message"] == "stream interrupted mid-body"
+    assert exception_events[0]["correlation"]["trace_id"] == "trace-stream-err"
+
+
+def test_fastapi_middleware_skips_eager_request_allocation_on_routine_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    import debugbundle.integrations.fastapi as fastapi_mod
+    from debugbundle.integrations.fastapi import DebugBundleFastAPIMiddleware
+
+    transport = FakeTransport()
+    sdk = DebugBundleSdk(transport=transport)
+    sdk.init(project_token="dbundle_proj_test", service="checkout-api", environment="production")
+
+    def forbidden(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("should not eagerly build or sanitize request on routine 200 OK")
+
+    monkeypatch.setattr(fastapi_mod, "request_payload", forbidden)
+    monkeypatch.setattr(sdk, "_bind_scoped_context", forbidden)
+    monkeypatch.setattr(sdk, "capture_request", forbidden)
+
+    async def ok_app(scope: dict[str, object], receive: object, send: object) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})  # type: ignore[operator]
+        await send({"type": "http.response.body", "body": b"ok", "more_body": False})  # type: ignore[operator]
+
+    middleware = DebugBundleFastAPIMiddleware(ok_app, sdk=sdk)
+
+    async def fake_receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def fake_send(_message: dict[str, object]) -> None:
+        return None
+
+    scope: dict[str, object] = {
+        "type": "http",
+        "method": "GET",
+        "path": "/health",
+        "query_string": b"token=secret&foo=bar",
+        "headers": [(b"authorization", b"Bearer secret"), (b"x-custom", b"value")],
+    }
+    try:
+        asyncio.run(middleware(scope, fake_receive, fake_send))
+        sdk.flush()
+    finally:
+        sdk.dispose()
+
+    assert transport.calls == []
+
+
 def test_django_middleware_captures_requests_logs_and_errors() -> None:
     _ensure_django()
 

@@ -117,6 +117,9 @@ class EventSuppressionTracker:
 
         return aggregates
 
+    def has_pending_aggregates(self) -> bool:
+        return any(state.pending_suppressed_count > 0 for state in self._states.values())
+
     @staticmethod
     def _mark_suppressed(state: SuppressionState, now: float) -> None:
         if state.pending_suppressed_count == 0:

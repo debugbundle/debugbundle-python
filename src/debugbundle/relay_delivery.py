@@ -78,7 +78,7 @@ class AtomicRelayFileTransport:
                 tmp_path = f"{final_path}.tmp-{secrets.token_hex(8)}"
 
                 _assert_not_symlink(final_path)
-                _write_secure_temp_file(tmp_path, json.dumps(events, separators=(",", ":")))
+                _write_secure_temp_file(tmp_path, json.dumps(events, separators=(",", ":"), allow_nan=False))
                 os.replace(tmp_path, final_path)
                 return RelayWriteResult(status_code=202, written_file_path=final_path)
         except OSError:

@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from .core import DebugBundleSdk
 
 
-def flush_sdk(sdk: DebugBundleSdk, max_events: int, max_bytes: int) -> None:
+def flush_sdk(sdk: DebugBundleSdk, max_events: int, max_bytes: int, *, deadline: float | None = None) -> None:
     ensure_current_process(sdk)
     with sdk._lock:
         if not sdk._enabled or sdk._transport is None or sdk._sending:
@@ -101,7 +101,10 @@ def flush_sdk(sdk: DebugBundleSdk, max_events: int, max_bytes: int) -> None:
         request["events"] = batch
 
     try:
-        response = coerce_transport_response(transport(request))
+        if deadline is not None and isinstance(transport, HttpTransport):
+            response = coerce_transport_response(transport.send_until(request, deadline))
+        else:
+            response = coerce_transport_response(transport(request))
     except BaseException:
         response = None
 

@@ -608,3 +608,125 @@ def test_snapshot_exception_preserves_frame_file_under_broad_file_redaction() ->
     assert protected["payload"]["exception_evidence"]["nodes"][0]["message"] == "inner file=[REDACTED]"
     assert protected["payload"]["exception_evidence"]["nodes"][0]["frames"][0]["file"] not in (None, "[REDACTED]")
     assert "SYNTHETIC_FILE" not in json.dumps(protected)
+
+
+def test_nan_and_infinity_coerced_to_null_and_strict_json_enforced() -> None:
+    from debugbundle.canonical_event import valid_owned_event
+    from debugbundle.ingestion_wire import encode_body
+
+    sanitized = sanitize_telemetry(
+        {
+            "nan_val": float("nan"),
+            "inf_val": float("inf"),
+            "neg_inf_val": float("-inf"),
+            "finite": 1.25,
+            "nested": [float("nan"), float("inf"), 42],
+            "json_str": '{"x": NaN, "ok": 1}',
+        }
+    )
+    assert sanitized == {
+        "nan_val": None,
+        "inf_val": None,
+        "neg_inf_val": None,
+        "finite": 1.25,
+        "nested": [None, None, 42],
+        "json_str": '{"x":null,"ok":1}',
+    }
+    serialized = json.dumps(sanitized, allow_nan=False)
+    assert "NaN" not in serialized and "Infinity" not in serialized
+
+    with pytest.raises(ValueError):
+        encode_body([{"bad": float("nan")}])
+
+    assert not valid_owned_event(
+        {
+            "schema_version": "2026-03-01",
+            "event_id": str(uuid.uuid4()),
+            "event_type": "request_event",
+            "occurred_at": "2026-10-26T10:00:00Z",
+            "sdk_name": "debugbundle-python",
+            "sdk_version": "3.2.0",
+            "service": {"name": "api", "environment": "production"},
+            "payload": {
+                "method": "GET",
+                "path": "/",
+                "query": {},
+                "headers": {},
+                "response_status": 500,
+                "duration_ms": float("nan"),
+            },
+        }
+    )
+
+    transport = FakeTransport()
+    sdk = DebugBundleSdk(transport=transport)
+    sdk.init(project_token="dbundle_proj_test", service="metrics", environment="production")
+    try:
+        sdk.capture_log("metric alert", level="error", context={"score": float("nan"), "ratio": float("inf")})
+        sdk.capture_exception(RuntimeError("math err"), context={"value": float("-inf")})
+        sdk.flush()
+    finally:
+        sdk.dispose()
+
+    events = transport.calls[0]["events"]
+    assert len(events) == 2
+    encoded = encode_body(events).decode("utf-8")
+    assert "NaN" not in encoded and "Infinity" not in encoded
+    log_event = next(e for e in events if e["event_type"] == "log_event")
+    assert log_event["payload"]["attributes"] == {"score": None, "ratio": None}
+
+
+def test_connection_strings_provider_tokens_pem_ssn_and_benign_metadata() -> None:
+    ghp_token = "ghp_" + "A" * 36
+    sk_live = "sk_live_" + "1234567890abcdef"
+    xoxb = "xoxb-" + "1234567890-abcdef1234"
+    pem_rsa = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"
+    payload = {
+        "DBPassword": "SYNTHETIC_SECRET",
+        "JWTToken": "SYNTHETIC_SECRET",
+        "HTTPAuthorization": "SYNTHETIC_SECRET",
+        "SSLPrivateKey": "SYNTHETIC_SECRET",
+        "status": 500,
+        "token_count": 4,
+        "has_password": True,
+        "authorization_status": "denied",
+        "cache_expiry": 300,
+        "pg": "postgres://admin:SYNTHETIC_SECRET@db.internal:5432/app?sslmode=require",
+        "mysql": "mysql://root:SYNTHETIC_SECRET@mysql.internal:3306/app",
+        "mongo": "mongodb://user:SYNTHETIC_SECRET@mongo.internal:27017/app",
+        "amqp": "amqp://guest:SYNTHETIC_SECRET@mq.internal:5672/vhost",
+        "redis": "redis://:SYNTHETIC_SECRET@cache.internal:6379/0",
+        "tokens": (
+            f"user_password=SYNTHETIC_SECRET dbundle_whsec_SYNTHETIC_SECRET "
+            f"dbundle_asec_SYNTHETIC_SECRET AKIAIOSFODNN7EXAMPLE {ghp_token} {xoxb} {sk_live}"
+        ),
+        "key_material": pem_rsa,
+        "customer_note": "customer ssn 123-45-6789 flagged",
+        "reference_codes": "code 000-12-3456 and 666-12-3456 and 123-00-4567 ok",
+        "percent_ok": "100% done; token%3DSYNTHETIC_SECRET",
+        "percent_bad_utf8": "token%3D%FF",
+    }
+    protected = sanitize_telemetry(payload)
+    assert protected == {
+        "DBPassword": "[REDACTED]",
+        "JWTToken": "[REDACTED]",
+        "HTTPAuthorization": "[REDACTED]",
+        "SSLPrivateKey": "[REDACTED]",
+        "status": 500,
+        "token_count": 4,
+        "has_password": True,
+        "authorization_status": "denied",
+        "cache_expiry": 300,
+        "pg": "postgres://REDACTED@db.internal:5432/app?sslmode=require",
+        "mysql": "mysql://REDACTED@mysql.internal:3306/app",
+        "mongo": "mongodb://REDACTED@mongo.internal:27017/app",
+        "amqp": "amqp://REDACTED@mq.internal:5672/vhost",
+        "redis": "redis://REDACTED@cache.internal:6379/0",
+        "tokens": "user_password=[REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED]",
+        "key_material": "[REDACTED]",
+        "customer_note": "customer ssn [REDACTED] flagged",
+        "reference_codes": "code 000-12-3456 and 666-12-3456 and 123-00-4567 ok",
+        "percent_ok": "100% done; token=[REDACTED]",
+        "percent_bad_utf8": "token=[REDACTED]",
+    }
+    assert sanitize_telemetry(protected) == protected

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import json
 import logging
 import os
@@ -8,6 +9,7 @@ import sys
 import threading
 import time
 import uuid
+import weakref
 from collections import deque
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar, Token
@@ -68,6 +70,7 @@ from .trigger_token import resolve_request_trigger_directives
 
 DEFAULT_BATCH_SIZE = 25
 DEFAULT_FLUSH_INTERVAL = 5.0
+DEFAULT_ATEXIT_FLUSH_TIMEOUT = 2.0
 DEFAULT_ENDPOINT = "https://api.debugbundle.com/v1/events"
 SCHEMA_VERSION = "2026-03-01"
 MAX_PENDING_EVENTS = 1_000
@@ -134,6 +137,8 @@ class DebugBundleSdk:
         self._optional_logging_restorers: list[Callable[[], None]] = []
         self._original_excepthook: Any = None
         self._async_handlers: dict[asyncio.AbstractEventLoop, Any] = {}
+        self._atexit_handler: Callable[[], None] | None = None
+        self._disposed = False
         self._fetch_impl: Callable[[str, dict[str, object]], ConfigFetchResponse] | None = None
         self._on_diagnostic: Callable[[dict[str, object]], None] | None = None
         self._internal_diagnostics = InternalDiagnostics()
@@ -198,6 +203,7 @@ class DebugBundleSdk:
         ensure_current_process(self)
         with self._lock:
             self.dispose()
+            self._disposed = False
             self._project_token = project_token.strip()
             self._service = service or "python-service"
             self._environment = environment or "development"
@@ -248,6 +254,8 @@ class DebugBundleSdk:
                 self._http_transport = HttpTransport(self._endpoint)
                 self._transport = self._http_transport
             self.capture_exceptions()
+            if self._enabled:
+                self._register_atexit_flush_locked()
             if self._enabled and self._fetch_impl is not None:
                 self._initial_config_ready.clear()
                 self._remote_config_timer = threading.Timer(0.0, self._refresh_initial_remote_config)
@@ -418,6 +426,7 @@ class DebugBundleSdk:
         with self._lock:
             if self._original_excepthook is None:
                 self._original_excepthook = sys.excepthook
+            previous = self._original_excepthook
 
             def handler(exc_type: type[BaseException], error: BaseException, tb: Any) -> None:
                 try:
@@ -426,7 +435,10 @@ class DebugBundleSdk:
                         native_traceback.__set__(error, tb)
                     self._capture_exception(error, handled=False, fatal=True)
                 except BaseException:
-                    return
+                    pass
+                finally:
+                    if callable(previous) and previous is not handler:
+                        previous(exc_type, error, tb)
 
             sys.excepthook = handler
 
@@ -451,23 +463,99 @@ class DebugBundleSdk:
             target_loop = loop or asyncio.get_event_loop()
             if target_loop in self._async_handlers:
                 return
-            self._async_handlers[target_loop] = target_loop.get_exception_handler()
+            previous = target_loop.get_exception_handler()
+            self._async_handlers[target_loop] = previous
 
             def handler(async_loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
-                error = context.get("exception")
-                if isinstance(error, BaseException):
-                    self._capture_exception(error, handled=False)
-                    return
-                message = str(context.get("message") or "asyncio exception")
-                self.capture_message(message, level="error")
+                try:
+                    error = context.get("exception")
+                    if isinstance(error, BaseException):
+                        self._capture_exception(error, handled=False)
+                    else:
+                        message = str(context.get("message") or "asyncio exception")
+                        self.capture_message(message, level="error")
+                except BaseException:
+                    pass
+                finally:
+                    if previous is not None:
+                        previous(async_loop, context)
+                    else:
+                        async_loop.default_exception_handler(context)
 
             target_loop.set_exception_handler(handler)
+
+    def _register_atexit_flush_locked(self) -> None:
+        if self._atexit_handler is not None:
+            atexit.unregister(self._atexit_handler)
+            self._atexit_handler = None
+        sdk_ref = weakref.ref(self)
+
+        def on_exit() -> None:
+            instance = sdk_ref()
+            if instance is not None:
+                instance._atexit_flush()
+
+        atexit.register(on_exit)
+        self._atexit_handler = on_exit
+
+    def _has_pending_flush_work(self) -> bool:
+        return bool(
+            self._buffer
+            or self._sending
+            or self._pressure_drops > 0
+            or self._suppression.has_pending_aggregates()
+        )
+
+    def _flush_until_deadline(self, deadline: float) -> None:
+        while self._sending and time.monotonic() < deadline:
+            time.sleep(min(0.005, max(0.0, deadline - time.monotonic())))
+        while time.monotonic() < deadline:
+            if self._disposed or not self._enabled or self._transport is None:
+                return
+            if not self._has_pending_flush_work():
+                return
+            if self._retry_after > self._time_provider():
+                return
+            flush_sdk(self, MAX_PENDING_EVENTS, MAX_PENDING_BYTES, deadline=deadline)
+            if (
+                self._consecutive_failures > 0
+                or not self._buffer
+                or self._retry_after > self._time_provider()
+            ):
+                return
+
+    def _atexit_flush(self, timeout: float = DEFAULT_ATEXIT_FLUSH_TIMEOUT) -> None:
+        try:
+            if self._disposed or not self._enabled or self._transport is None:
+                return
+            ensure_current_process(self)
+            if not self._has_pending_flush_work():
+                return
+            bounded_timeout = max(0.0, timeout)
+            deadline = time.monotonic() + bounded_timeout
+
+            def run_flush() -> None:
+                try:
+                    self._flush_until_deadline(deadline)
+                except BaseException:
+                    return
+
+            worker = threading.Thread(target=run_flush, name="debugbundle-atexit-flush", daemon=True)
+            worker.start()
+            worker.join(timeout=bounded_timeout)
+        except BaseException:
+            return
 
     def dispose(self) -> None:
         ensure_current_process(self)
         self._internal_diagnostics.configure(None)
         self._on_diagnostic = None
         with self._lock:
+            self._disposed = True
+            self._enabled = False
+            if self._atexit_handler is not None:
+                atexit.unregister(self._atexit_handler)
+                self._atexit_handler = None
             self._operations.clear()
             self._evidence = EvidenceDelivery()
             self._diagnostics.clear()
@@ -560,7 +648,7 @@ class DebugBundleSdk:
 
     @staticmethod
     def _event_bytes(event: dict[str, object]) -> int:
-        return len(json.dumps(event, separators=(",", ":")).encode("utf-8"))
+        return len(json.dumps(event, separators=(",", ":"), allow_nan=False).encode("utf-8"))
 
     def _schedule_flush_locked(self, delay: float | None = None) -> None:
         if self._sending:

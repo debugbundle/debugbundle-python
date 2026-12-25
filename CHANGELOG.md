@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-25
+
+- Expand telemetry privacy redaction to cover connection strings, provider tokens, PEM private keys, valid US SSNs, and compound secret labels while preserving benign metadata.
+- Coerce non-finite floats (`NaN`, `Infinity`) to `null` and enforce strict JSON serialization.
+- Chain previous `sys.excepthook` and asyncio exception handlers safely, add bounded `atexit` flush, and avoid eager request allocation and double capture on streaming exceptions in FastAPI middleware.
+
 ## [3.2.0] - 2026-12-13
 
 - Add server-side security decisions with an identity-free mode. Redact security source secrets and reference keys in telemetry.

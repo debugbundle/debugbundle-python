@@ -465,7 +465,10 @@ def protect_event_fields(
             return None
         assembled["context"] = {**sanitized_context, **preserved_context}
 
-    if len(json.dumps(assembled, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > MAX_PROTECTED_BYTES:
+    encoded_bytes = len(
+        json.dumps(assembled, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    )
+    if encoded_bytes > MAX_PROTECTED_BYTES:
         raise UnsafeTelemetry("budget_exceeded")
 
     candidate = dict(event)

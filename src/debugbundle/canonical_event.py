@@ -184,7 +184,11 @@ class CanonicalEventSchema:
     @staticmethod
     def _type(value: Any, kind: str) -> bool:
         if kind == "number" or kind == "integer":
-            return type(value) in (int, float) and (kind == "number" or value == math.floor(value))
+            return (
+                type(value) in (int, float)
+                and math.isfinite(value)
+                and (kind == "number" or value == math.floor(value))
+            )
         return type(value) is {"null": type(None), "boolean": bool, "string": str, "array": list, "object": dict}[kind]
 
 

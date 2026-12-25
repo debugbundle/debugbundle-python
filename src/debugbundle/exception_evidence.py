@@ -50,7 +50,7 @@ _GROUP_MESSAGE = vars(_GROUP).get("message") if _GROUP is not None else None
 
 
 def _bytes(value: object) -> int:
-    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
 
 
 def snapshot_exception(

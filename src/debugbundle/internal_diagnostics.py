@@ -58,7 +58,7 @@ class InternalDiagnostics:
             protected = sanitize_telemetry(diagnostic, fields, exact_fields)
             if type(protected) is not dict:
                 return
-            if len(json.dumps(protected, ensure_ascii=False).encode("utf-8")) > 4096:
+            if len(json.dumps(protected, ensure_ascii=False, allow_nan=False).encode("utf-8")) > 4096:
                 protected = {"code": protected["code"], "message": protected["message"]}
             if not self._lock.acquire(blocking=False):
                 return
